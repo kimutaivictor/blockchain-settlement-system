@@ -1,0 +1,49 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_28-f88a6a46aec551f85f3ae048aa3fbfab84617ce3",
+  "solcVersion": "0.8.28",
+  "solcLongVersion": "0.8.28+commit.7893614a",
+  "compilerType": "solc",
+  "toolVersions": {
+    "hardhat": "3.9.0"
+  },
+  "userSourceNameMap": {
+    "contracts/EscrowSettlement.sol": "project/contracts/EscrowSettlement.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "cancun",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode.linkReferences",
+            "evm.bytecode.object",
+            "evm.bytecode.opcodes",
+            "evm.bytecode.sourceMap",
+            "evm.deployedBytecode.immutableReferences",
+            "evm.deployedBytecode.linkReferences",
+            "evm.deployedBytecode.object",
+            "evm.deployedBytecode.opcodes",
+            "evm.deployedBytecode.sourceMap",
+            "evm.methodIdentifiers"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/EscrowSettlement.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\n\ncontract EscrowSettlement {\n    \n    // 1. Define the possible states of a transaction\n    enum Status { PENDING, LOCKED, SETTLED, REFUNDED }\n\n    // 2. This structure defines what data we save for every single deal\n    struct Deal {\n        address buyer;       // The wallet address putting up the money\n        address seller;      // The wallet address receiving the money\n        uint256 amount;      // How much money (in Wei/Ether) is locked\n        Status status;       // The current status of the deal\n        uint256 deadline;    // The timestamp when this deal expires\n    }\n\n    // 3. State variables (Data stored permanently on the blockchain)\n    uint256 public dealCount; \n    mapping(uint256 => Deal) public deals; // Maps a Deal ID to its details\n\n    // 4. Events (Broadcasts to the outside world so our backend tracker knows a button was clicked)\n    event DealCreated(uint256 indexed dealId, address indexed buyer, address indexed seller, uint256 amount);\n    event DealSettled(uint256 indexed dealId);\n    event DealRefunded(uint256 indexed dealId);\n\n    // 5. Function A: The Buyer locks funds inside the safebox\n    function createDeal(address _seller, uint256 _duration) external payable {\n        require(msg.value > 0, \"You must deposit some funds to lock!\");\n        require(_seller != address(0) && _seller != msg.sender, \"Invalid seller address\");\n\n        dealCount++;\n        \n        // Save the deal rules into the blockchain ledger\n        deals[dealCount] = Deal({\n            buyer: msg.sender,\n            seller: _seller,\n            amount: msg.value, // msg.value is the exact amount of native currency sent\n            status: Status.LOCKED,\n            deadline: block.timestamp + _duration // block.timestamp is the current time\n        });\n\n        // Broadcast the event\n        emit DealCreated(dealCount, msg.sender, _seller, msg.value);\n    }\n\n    // 6. Function B: The Buyer confirms delivery and releases the funds to the Seller\n    function completeSettlement(uint256 _dealId) external {\n        Deal storage deal = deals[_dealId];\n\n        require(msg.sender == deal.buyer, \"Only the buyer can release the funds\");\n        require(deal.status == Status.LOCKED, \"This deal is not active or already settled\");\n\n        // Change the status first to prevent malicious re-entry attacks\n        deal.status = Status.SETTLED;\n\n        // Pay out the seller\n        (bool success, ) = payable(deal.seller).call{value: deal.amount}(\"\");\n        require(success, \"Payment transfer failed\");\n\n        emit DealSettled(_dealId);\n    }\n\n    // 7. Function C: The Buyer gets a refund IF the deadline passes and the seller didn't deliver\n    function claimRefund(uint256 _dealId) external {\n        Deal storage deal = deals[_dealId];\n\n        require(msg.sender == deal.buyer, \"Only the buyer can claim a refund\");\n        require(deal.status == Status.LOCKED, \"Deal cannot be refunded\");\n        require(block.timestamp >= deal.deadline, \"The deadline has not passed yet!\");\n\n        deal.status = Status.REFUNDED;\n\n        // Return money to the buyer\n        (bool success, ) = payable(deal.buyer).call{value: deal.amount}(\"\");\n        require(success, \"Refund transfer failed\");\n\n        emit DealRefunded(_dealId);\n    }\n}\n"
+      }
+    }
+  }
+}
